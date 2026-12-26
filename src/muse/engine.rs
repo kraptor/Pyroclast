@@ -12,7 +12,7 @@ use crate::muse::eyes::{Eyes, MOST};
 use crate::picture::{Picture, Reader};
 use crate::tok::muse::IMG;
 use crate::qwen4::engine::{pick, Lookup, Repeats};
-use crate::run::{Options, Sampling, Stats};
+use crate::run::{Options, ProgressCallback, Sampling, Stats};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::sync::Arc;
 use std::time::Instant;
@@ -156,6 +156,10 @@ pub struct Engine {
     pace: Pace,
     usual: std::ops::Range<u32>,
     cancel: Arc<AtomicBool>,
+    /// Optional callback for live prefill progress; `None` disables reporting.
+    progress: Option<ProgressCallback>,
+    /// Reused prefix length at the start of preparation; kept fixed for the request.
+    progress_cache: usize,
     opt: Options,
     own: usize,
     stats: Stats,
@@ -231,7 +235,7 @@ impl Engine {
             flash,
             k, _module: module, main, sc, kv, ctx, ring, tree: LINE, kept: (kept_at, kept.len() as u32), held: (0, 0), tokens: vec![], marks: vec![], spare, parked: vec![], clock: 0, pictures: vec![], eyes: None, first: std::ptr::null_mut(), splits: vec![],
             h_ids: hip::try_host_alloc((ctx + WIDEST) * 4, true)? as _, outs: hip::try_host_alloc(WIDEST * 64, true)? as _, h_adjust: std::ptr::null_mut(),
-            step: 0, ev: std::array::from_fn(|_| Event::new()), look: Lookup::default(), pace: Pace::default(), usual: 0..VOCAB as u32, cancel: Arc::default(),
+            step: 0, ev: std::array::from_fn(|_| Event::new()), look: Lookup::default(), pace: Pace::default(), usual: 0..VOCAB as u32, cancel: Arc::default(), progress: None, progress_cache: 0,
             opt: Options { chunk, park: opt.park.min(opt.ram.map_or(usize::MAX, |r| r / 2)), ..opt }, own: own.get(), m, stats: Stats::default(), times: [0.0; 6],
         })
     }
@@ -811,11 +815,16 @@ impl Engine {
     }
 
     // ------------------------------------------------------------ reading
+    fn report_progress(&mut self) {
+        if let Some(f) = self.progress.as_mut() { f(self.progress_cache, self.tokens.len()); }
+    }
     fn prepare(&mut self, ids: &[u32]) -> (usize, usize) {
         let want = (ids.len() - 1).min(self.ctx - WIDEST);
         let same = self.tokens.iter().zip(ids).take_while(|(a, b)| a == b).count().min(want);
         if self.tokens.len() > same { self.back_to(same); }
         let reused = self.tokens.len();
+        self.progress_cache = reused;
+        self.report_progress();
         for (at, p) in self.pictures.clone() { if at < want && at + p.tokens() > reused && p.seen().is_none() && !self.cancel.load(Relaxed) { self.read_picture(&p); } }
         self.prefill(&ids[reused..want], None);
         self.splits.clear();
@@ -1019,6 +1028,7 @@ impl Engine {
             }
             self.tokens.extend_from_slice(&ids[at..at + t]);
             at += t;
+            self.report_progress();
             // One more shortly before the end, for another question about the same text, and one now and then in long prompts.
             let rest = ids.len() - at;
             if split == Some(t) { self.mark(true); }
@@ -1042,6 +1052,7 @@ impl crate::run::Engine for Engine {
     fn open_eyes(&mut self, file: Option<&std::path::Path>, pictures: &[(usize, Arc<Picture>)]) -> Result<(), String> { Engine::open_eyes(self, file, pictures) }
     fn set_pictures(&mut self, p: Vec<(usize, Arc<Picture>)>) { self.pictures = p; }
     fn set_cancel(&mut self, c: Arc<AtomicBool>) { self.cancel = c; }
+    fn set_progress(&mut self, p: Option<ProgressCallback>) { self.progress = p; }
     fn set_usual(&mut self, usual: std::ops::Range<u32>) { self.usual = usual; }
     fn set_memory(&mut self, _tokens: f32) {}
     fn sources(&mut self, all: Vec<Vec<u32>>) { self.look.sources(all) }

@@ -4,6 +4,9 @@ use crate::picture::Picture;
 use std::path::Path;
 use std::sync::{atomic::AtomicBool, Arc};
 
+/// Live prefill progress: (cached prefix, processed tokens).
+pub type ProgressCallback = Box<dyn FnMut(usize, usize) + Send>;
+
 #[derive(Default, Clone, Copy)]
 pub struct Stats { pub lookups: u64, pub cold: u64, pub reads: u64, pub swaps: u64, pub cpu_us: u64, pub passes: u64, pub guesses: u64, pub right: u64, /// experts read from the SSD while writing, and how long the GPU waited for them
     pub ssd: u64, pub ssd_us: u64 }
@@ -80,6 +83,7 @@ pub trait Engine: Send {
     fn open_eyes(&mut self, file: Option<&Path>, pictures: &[(usize, Arc<Picture>)]) -> Result<(), String>;
     fn set_pictures(&mut self, p: Vec<(usize, Arc<Picture>)>);
     fn set_cancel(&mut self, c: Arc<AtomicBool>);
+    fn set_progress(&mut self, _: Option<ProgressCallback>) {}
     /// Ordinary tokens, the ones repetition penalties apply to.
     fn set_usual(&mut self, usual: std::ops::Range<u32>);
     fn set_memory(&mut self, tokens: f32);

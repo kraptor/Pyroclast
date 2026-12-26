@@ -241,3 +241,16 @@ Muse Glimmer also takes `medium` and `xhigh` as `reasoning_effort`; without it, 
 **Pictures** go into user messages or tool results as base64 `data:` URLs; links are not fetched. [What a picture costs](MODELS.md#pictures).
 
 Answers carry OpenAI's `usage` and llama.cpp's `timings`.
+
+**Prompt progress.** A streamed `POST /v1/chat/completions` request with
+`"return_progress": true` can carry top-level `prompt_progress` objects in its SSE chunks. Following
+[llama.cpp's prompt-progress interface](https://github.com/ggml-org/llama.cpp/commit/d7302849d26676f2a9f4b8f70c2e7e70c1b5da69),
+`total` is the full prompt length, `cache` is the reused prefix, `processed` includes that prefix and the
+newly processed tokens, and `time_ms` is the elapsed request time. Overall progress is `processed/total`;
+timed progress is `(processed-cache)/(total-cache)`. The final event has `processed == total`. Non-streaming
+requests and the Responses API do not emit these events.
+
+Multi-slot requests read a prompt in portions, and a portion boundary can otherwise repeat the last
+`processed` value. Pyroclast omits repeated or backwards progress chunks to keep the sequence strictly
+increasing, as in llama.cpp's progress test. This only removes duplicate SSE notifications; it does not change
+the tokens read or the answer.
